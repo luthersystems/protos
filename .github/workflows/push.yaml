@@ -3,9 +3,20 @@ on:
   push:
     branches:
       - main
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The AWS role below trusts only this environment, and the environment
+    # admits only main, so a workflow on another branch cannot read the token
+    # (common-infrastructure github-org/environments.json).
+    environment: buf-push
+    permissions:
+      contents: read
+      id-token: write # sign in to AWS
     steps:
       - uses: actions/checkout@v7
       - uses: bufbuild/buf-setup-action@v1
@@ -16,8 +27,24 @@ jobs:
         if: ${{ env.SKIP_BUF_BREAKING != 'true' }}
         with:
           against: "https://github.com/${GITHUB_REPOSITORY}.git#branch=main"
+      # buf.build has no keyless login for us, so the push needs a stored
+      # token. It is in AWS Secrets Manager rather than a GitHub secret,
+      # because a workflow on any branch can read a GitHub secret, and the AWS
+      # side is in Terraform (common-infrastructure storage/buf_token.tf, which
+      # also says how to rotate it). After lint, so a failed lint never reads it.
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::637423319757:role/github-actions-protos-buf-push
+          aws-region: us-west-2
+      - name: Read the Buf token
+        id: buf
+        run: |
+          set -euo pipefail
+          token=$(aws secretsmanager get-secret-value --secret-id github-actions/protos/buf-token --query SecretString --output text)
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
       - uses: bufbuild/buf-push-action@v1
         with:
-          buf_token: ${{ secrets.BUF_TOKEN }}
+          buf_token: ${{ steps.buf.outputs.token }}
     env:
       SKIP_BUF_BREAKING: true
