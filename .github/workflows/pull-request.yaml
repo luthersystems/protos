@@ -1,7 +1,11 @@
 name: buf-pull-request
 # No paths filter: the ci-all gate below is a required check, so every PR
 # must start a run. The changes job skips the build job on docs-only PRs.
-on: pull_request
+on:
+  pull_request:
+    # edited: the breaking check compares with the PR's base branch, so a
+    # stacked PR moved onto main must be checked again, against main.
+    types: [opened, synchronize, reopened, edited]
 
 permissions:
   contents: read
@@ -59,6 +63,15 @@ jobs:
         run: |
           base=$(git rev-parse HEAD^1)
           buf breaking --against ".git#ref=$base" --error-format=github-actions
+      # buf breaking does not notice when an extension's number changes. This
+      # one marks passwords and other secrets: code built against a different
+      # number reads those fields as not sensitive, with no error.
+      - name: Fail if the sensitive option's number changes
+        run: |
+          if ! grep -Eq '^ *(optional )?bool sensitive = 50000( \[.*\])?;' annotations/v1/sensitive.proto; then
+            echo "::error file=annotations/v1/sensitive.proto::(annotations.v1.sensitive) must stay a bool numbered 50000"
+            exit 1
+          fi
 
   # connectorhub/ is outside the root buf module, so the build job above
   # never compiles it. scripts/connectorhub-check.sh builds its protos
