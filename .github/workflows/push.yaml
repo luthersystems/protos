@@ -3,21 +3,63 @@ on:
   push:
     branches:
       - main
+
+permissions:
+  contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
+    # The AWS role below trusts only this environment, and the environment
+    # admits only main, so a workflow on another branch cannot read the token
+    # (common-infrastructure github-org/environments.json).
+    environment: buf-push
+    permissions:
+      contents: read
+      id-token: write # sign in to AWS
+    # Every action is pinned to a commit: id-token covers the whole job, so any
+    # step here could sign in to AWS and read the token, and a tag can be moved
+    # to other code.
     steps:
-      - uses: actions/checkout@v7
-      - uses: bufbuild/buf-setup-action@v1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: bufbuild/buf-setup-action@a47c93e0b1648d5651a065437926377d060baa99 # v1.50.0
         with:
           github_token: ${{ secrets.GITHUB_TOKEN }} # 🔹 Authenticates requests to avoid rate limits
-      - uses: bufbuild/buf-lint-action@v1
-      - uses: bufbuild/buf-breaking-action@v1
+      # The pin above covers the action's code, not the buf program it downloads,
+      # and that program runs in this job and is handed the token. So check it
+      # before anything runs it. When the setup pin moves to a new buf version,
+      # take the new hash (buf-Linux-x86_64) from the release's sha256.txt.
+      - name: Check the buf binary
+        run: echo "154ea883ce098eac4fa106ff9ee4e4964bb97f809dd8ec9c34a432b466ce1494  $(command -v buf)" | sha256sum --check --strict
+      - uses: bufbuild/buf-lint-action@06f9dd823d873146471cfaaf108a993fe00e5325 # v1.1.1
+      - uses: bufbuild/buf-breaking-action@c57b3d842a5c3f3b454756ef65305a50a587c5ba # v1.1.4
         if: ${{ env.SKIP_BUF_BREAKING != 'true' }}
         with:
           against: "https://github.com/${GITHUB_REPOSITORY}.git#branch=main"
-      - uses: bufbuild/buf-push-action@v1
+      # buf.build has no keyless login for us, so the push needs a stored
+      # token. It is in AWS Secrets Manager rather than a GitHub secret,
+      # because a workflow on any branch can read a GitHub secret, and the AWS
+      # side is in Terraform (common-infrastructure storage/buf_token.tf, which
+      # also says how to rotate it).
+      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
         with:
-          buf_token: ${{ secrets.BUF_TOKEN }}
+          role-to-assume: arn:aws:iam::637423319757:role/github-actions-protos-buf-push
+          aws-region: us-west-2
+      - name: Read the Buf token
+        id: buf
+        run: |
+          set -euo pipefail
+          token=$(aws secretsmanager get-secret-value --secret-id github-actions/protos/buf-token --query SecretString --output text)
+          # The token is stored by hand, and add-mask covers one line only: a
+          # stray blank line in it would print the rest in this public log.
+          if ! [[ $token =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::github-actions/protos/buf-token is not one line of token characters; store it again (common-infrastructure storage/buf_token.tf)"
+            exit 1
+          fi
+          echo "::add-mask::$token"
+          echo "token=$token" >> "$GITHUB_OUTPUT"
+      - uses: bufbuild/buf-push-action@a654ff18effe4641ebea4a4ce242c49800728459 # v1.2.0
+        with:
+          buf_token: ${{ steps.buf.outputs.token }}
     env:
       SKIP_BUF_BREAKING: true
