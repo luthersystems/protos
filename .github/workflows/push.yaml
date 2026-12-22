@@ -32,10 +32,6 @@ jobs:
       - name: Check the buf binary
         run: echo "154ea883ce098eac4fa106ff9ee4e4964bb97f809dd8ec9c34a432b466ce1494  $(command -v buf)" | sha256sum --check --strict
       - uses: bufbuild/buf-lint-action@06f9dd823d873146471cfaaf108a993fe00e5325 # v1.1.1
-      - uses: bufbuild/buf-breaking-action@c57b3d842a5c3f3b454756ef65305a50a587c5ba # v1.1.4
-        if: ${{ env.SKIP_BUF_BREAKING != 'true' }}
-        with:
-          against: "https://github.com/${GITHUB_REPOSITORY}.git#branch=main"
       # buf.build has no keyless login for us, so the push needs a stored
       # token. It is in AWS Secrets Manager rather than a GitHub secret,
       # because a workflow on any branch can read a GitHub secret, and the AWS
@@ -61,5 +57,3 @@ jobs:
       - uses: bufbuild/buf-push-action@a654ff18effe4641ebea4a4ce242c49800728459 # v1.2.0
         with:
           buf_token: ${{ steps.buf.outputs.token }}
-    env:
-      SKIP_BUF_BREAKING: true
