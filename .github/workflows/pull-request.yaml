@@ -37,15 +37,28 @@ jobs:
     if: needs.changes.outputs.code != 'false'
     runs-on: ubuntu-latest
     steps:
+      # Depth 2 for the breaking check below: the merge commit and its first
+      # parent, the base branch tip.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 2
+          persist-credentials: false
       - uses: bufbuild/buf-setup-action@v1
       - uses: bufbuild/buf-lint-action@v1
-      - uses: bufbuild/buf-breaking-action@v1
-        if: ${{ env.SKIP_BUF_BREAKING != 'true' }}
-        with:
-          against: "https://github.com/${GITHUB_REPOSITORY}.git#branch=main"
-    env:
-      SKIP_BUF_BREAKING: true
+      # Every merge to main publishes this module, and other repos build
+      # against it, so a deleted or renumbered field must fail here, before it
+      # reaches them. It compares with the base commit this PR was merged onto,
+      # not with main as it is now: main may have gained a field since, which
+      # would look like this PR deleting it.
+      #
+      # For a break you mean to make, list the file under breaking.ignore in
+      # buf.yaml in the same PR, so the reviewer sees it, and take it out again
+      # in the next one. Don't switch this step off for it: that is how it
+      # stayed off from February 2025 to December 2026.
+      - name: Fail on a breaking change to the published protos
+        run: |
+          base=$(git rev-parse HEAD^1)
+          buf breaking --against ".git#ref=$base" --error-format=github-actions
 
   # connectorhub/ is outside the root buf module, so the build job above
   # never compiles it. scripts/connectorhub-check.sh builds its protos
